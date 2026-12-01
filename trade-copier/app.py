@@ -701,6 +701,14 @@ if __name__ == "__main__":
     import sys
     if sys.stderr is None:  # started windowless (pythonw, at login): keep error traces in a file instead of losing them
         sys.stderr = sys.stdout = open(HERE / "app_errors.log", "a", buffering=1, encoding="utf-8")
+    if os.name == "nt":  # one copier only: two would share the same ledgers and double-trade. Windows frees the lock if it dies
+        import msvcrt
+        _lock = open(HERE / "app.lock", "w")
+        try:
+            msvcrt.locking(_lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            print("Another copier is already running; this one exits.", flush=True)
+            sys.exit(0)
     S["model"] = model_summary()
     rescore()  # the model may have been relearned while the app was stopped
     for m in MARKETS:
