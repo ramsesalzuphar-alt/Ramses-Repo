@@ -185,8 +185,10 @@ def fast_track(name, closed):
     Fast track only promotes it to the paper autopilot; real money still needs the full live graduation."""
     live, rp = grade(closed), replay.load()["strategies"].get(name)
     g = grade(rp) if rp is not None else None
-    before = [h for h in rp or [] if not closed or h["time"] < closed[0]["time"]]
-    both = grade(before + closed) if rp is not None else None
+    # blind replay fills every day the strategy has no live trades (before it started, or while the copier was off)
+    live_days = {h["time"][:10] for h in closed}
+    before = [h for h in rp or [] if h["time"][:10] not in live_days]
+    both = grade(sorted(before + closed, key=lambda h: h["time"])) if rp is not None else None
     sides = [h.get("side") for h in before + closed]
     two_way = min(sides.count("long"), sides.count("short")) >= FAST_N  # one trending market can't fast-track a one-way bet
     fast = bool(both and both["ok"] and two_way and live["n"] >= FAST_N and live["days"] >= FAST_DAYS and live["avg"] >= GRAD_AVG and live["net"] > 0)

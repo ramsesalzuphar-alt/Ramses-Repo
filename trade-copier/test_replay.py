@@ -51,3 +51,11 @@ assert not app.evidence(lucky, btc)["checks"]["clearly above zero"]           # 
 app.btc_daily = lambda: btc
 assert app.fast_track("nothing replayed", good)["fast"]                       # passes without any replay
 print("evidence graduation tests pass")
+
+# replay also fills days the copier was off: live Nov 1-3 and Nov 25-29, replay covers the gap -> one 30-day record
+gap_live = [{"time": f"2026-11-{d:02d}T13:00:00", "side": s, "ret": 0.01, "pnl": 1.0} for d in (1, 2, 3, 25, 26, 27, 28, 29, 30) for s in ("long", "short") for _ in range(2)]
+gap_rp = [{"time": f"2026-11-{d:02d}T12:00:00", "side": s, "ret": 0.01, "pnl": 1.0} for d in range(1, 31) for s in ("long", "short")] + [{"time": "2026-10-30T12:00:00", "side": s, "ret": 0.01, "pnl": 1.0} for s in ("long", "short")]
+replay.load = lambda: {"made": "x", "strategies": {"G": gap_rp}}
+ft = app.fast_track("G", gap_live)
+assert ft["fast"], ft   # without the gap filled the record would have only 9 live days
+print("gap-fill tests pass")
