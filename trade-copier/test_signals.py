@@ -28,6 +28,30 @@ assert signals.news_score("Ethereum developers meet to discuss roadmap") == []
 assert signals.news_score("Nvidia shares rise on earnings") == []          # not a listed coin
 got = signals.from_news(["Bitcoin rallies past $120k", "Exchange hack hits bitcoin holders", "XRP soars after court approval"])
 assert got == [(signals.news_name(h), "XRP", "long") for h in (6, 24, 72)], got             # BTC: one up, one down -> no trade
+
+# Coinbase premium: a sudden US premium is a buy, but only in a BTC uptrend; a failing coin doesn't cost the others
+H0 = 500_000
+sp = {k: 100.0 for k in range(H0 - 899, H0 + 1)}
+cb = {k: 100 + 0.01 * (k % 5) + (1 if k > H0 - 6 else 0) for k in sp}
+usd = {k: 1.0 for k in sp}
+assert signals.premium_z(cb, sp, usd, H0) > 2.5 and abs(signals.premium_z(cb, sp, usd, H0 - 6)) < 2.5
+assert signals.premium_z(cb, sp, {k: 1.01 if k > H0 - 6 else 1.0 for k in sp}, H0) < 2.5   # USDT's own price, not a premium
+assert signals.premium_z({k: v for k, v in cb.items() if k > H0 - 400}, sp, usd, H0) is None  # too little history
+assert signals.premium_z({k: v for k, v in cb.items() if k != H0}, sp, usd, H0) is None       # no trade this hour
+def fake_coinbase(coin, h):
+    if coin == "ETH":
+        raise OSError("down")
+    return usd if coin == "USDT" else cb if coin == "SOL" else {**sp, H0: 100.0}
+real = signals.coinbase, signals.binance, signals.traceback.print_exc
+signals.coinbase = fake_coinbase
+up = lambda last: lambda coin, iv, n: ([[0, 0, 0, 0, "100"]] * 199 + [[0, 0, 0, 0, last]] + [[0, 0, 0, 0, "999"]] if iv == "1d"
+                                       else [[k * 3_600_000, 0, 0, 0, str(v)] for k, v in sp.items()])
+signals.traceback.print_exc = lambda: None
+signals.binance = up("110")
+assert signals.from_premium(H0) == [(signals.PREMIUM, "SOL", "long")]
+signals.binance = up("90")     # yesterday closed below the average (today's unfinished 999 doesn't count)
+assert signals.from_premium(H0) == []
+signals.coinbase, signals.binance, signals.traceback.print_exc = real
 print("signal tests pass")
 
 # own-trade books: open once per coin/side at the current price, close only after their hold, graded like the rest

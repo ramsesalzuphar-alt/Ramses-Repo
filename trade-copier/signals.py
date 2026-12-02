@@ -7,7 +7,8 @@ Backtests where history exists: shorting very high funding won in 2 of 3 periods
 extremes had no edge over 5 years (left out). Open-interest surges and news have no free history, so they can only
 prove themselves here, live.
 """
-import re, time, traceback
+import json, re, statistics, time, traceback
+from datetime import datetime, timezone
 from copier import get
 import crypto_copier as cc
 
@@ -22,10 +23,17 @@ NEWS_HOLDS = (6, 24, 72)
 fund_name = lambda side, t, h: f"Own: {side} when funding {'above +' if side == 'short' else 'below -'}{t * 100:.2f}%/h, {h}h"
 oi_name = lambda way, j, h: f"Own: open interest +{j:.0%} in 1h, {way}, {h}h"
 news_name = lambda h: f"Own: news sentiment, {h}h"
+# Coinbase premium: US buyers paying unusually more than Binance's price, bought while BTC is above its 200-day average.
+# Backtest Sep 2021-Oct 2026 after fees and funding: +1.1% a trade on these coins and up in all 6 periods, also on 36
+# coins never looked at before. These are the tested coins that trade on Hyperliquid (Dec 2026)
+PREMIUM = "Own: Coinbase premium while BTC is above its 200-day average, 24h"
+PREMIUM_COINS = "BTC ETH SOL XRP ADA LINK DOGE LTC AVAX AAVE APT CRV NEAR SUI UNI ARB INJ ZEC".split()
+PREMIUM_Z, PREMIUM_AVG, PREMIUM_BACK = 2.5, 12, 720  # 12h average premium, 2.5+ sd above its own last 30 days
 SIGNALS = {  # practice book -> hours each trade is held
     **{fund_name(side, t, h): h for t, h in FUNDING for side in ("short", "long")},
     **{oi_name(way, j, h): h for j, h in OI for way in ("with the move", "against the move")},
     **{news_name(h): h for h in NEWS_HOLDS},
+    PREMIUM: 24,
 }
 NAMES = {"BTC": r"bitcoin|btc", "ETH": r"ethereum|ether\b|eth\b", "SOL": r"solana|\bsol\b", "XRP": r"\bxrp\b|ripple",
          "DOGE": r"dogecoin|\bdoge\b", "ADA": r"cardano", "AVAX": r"avalanche|\bavax\b", "LINK": r"chainlink",
@@ -33,7 +41,7 @@ NAMES = {"BTC": r"bitcoin|btc", "ETH": r"ethereum|ether\b|eth\b", "SOL": r"solan
          "TON": r"toncoin|\bton\b", "NEAR": r"near protocol", "UNI": r"uniswap", "AAVE": r"\baave\b", "TRX": r"\btron\b|\btrx\b"}
 UP = r"surge|soar|rall(y|ies)|jump|record high|all-time high|approv|etf inflow|partnership|adopt|upgrade|bullish|breakout|buy(s|ing)? \$"
 DOWN = r"hack|exploit|drain|lawsuit|sues|charged|ban(s|ned)?\b|crash|plunge|tumble|delist|outage|halt|bearish|liquidat|selloff|sell-off|fraud"
-_state = {"oi": [], "news_at": 0.0, "seen": set()}
+_state = {"oi": [], "news_at": 0.0, "seen": set(), "premium_hour": 0}
 
 
 def news_score(title):
@@ -79,6 +87,53 @@ def from_market(ctxs, now, snaps):
     return out
 
 
+def premium_z(cb, sp, usd, h):
+    """How unusual the Coinbase premium is at hour h: its 12h average in standard deviations from that average's own
+    previous 30 days; None without enough data. cb, sp, usd = {hour: close} of the coin on Coinbase in USD, on Binance
+    in USDT, and of USDT in USD."""
+    p, rate = {}, None
+    for k in range(h - PREMIUM_BACK - PREMIUM_AVG, h + 1):
+        rate = usd.get(k, rate)
+        if k in cb and k in sp and rate:
+            p[k] = cb[k] / (sp[k] * rate) - 1
+    avg = {}
+    for k in range(h - PREMIUM_BACK, h + 1):
+        w = [p[j] for j in range(k - PREMIUM_AVG + 1, k + 1) if j in p]
+        if k in p and len(w) >= 0.75 * PREMIUM_AVG:
+            avg[k] = statistics.fmean(w)
+    last = avg.pop(h, None)
+    sd = statistics.pstdev(avg.values()) if last is not None and len(avg) >= 500 else 0
+    return (last - statistics.fmean(avg.values())) / sd if sd else None
+
+
+def coinbase(coin, h):
+    """{hour: close} on Coinbase for the 900 hours up to h. Hours without a trade repeat an old price: left out."""
+    iso = lambda k: datetime.fromtimestamp(k * 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {r[0] // 3600: r[4] for a in (h - 899, h - 599, h - 299) for r in json.loads(get(
+        f"https://api.exchange.coinbase.com/products/{coin}-USD/candles?granularity=3600&start={iso(a)}&end={iso(a + 299)}")) if r[5] > 0}
+
+
+def binance(coin, interval, limit):
+    return json.loads(get(f"https://data-api.binance.vision/api/v3/klines?symbol={coin}USDT&interval={interval}&limit={limit}"))
+
+
+def from_premium(h):
+    """Coinbase-premium buys after hour h closed. About 75 price reads, and only while BTC's last finished day closed
+    above its 200-day average (a 1-read check)."""
+    days = [float(k[4]) for k in binance("BTC", "1d", 201)[:-1]]  # the last row is today, unfinished
+    if len(days) < 200 or days[-1] <= statistics.fmean(days):
+        return []
+    usd, out = coinbase("USDT", h), []
+    for coin in PREMIUM_COINS:
+        try:
+            z = premium_z(coinbase(coin, h), {k[0] // 3_600_000: float(k[4]) for k in binance(coin, "1h", 1000)}, usd, h)
+            if z is not None and z >= PREMIUM_Z:
+                out.append((PREMIUM, coin, "long"))
+        except Exception:  # one coin's prices failing must not cost the others their signal
+            traceback.print_exc()
+    return out
+
+
 def entries(now=None):
     """[(book, coin, side)] every signal would trade right now."""
     now = now or time.time()
@@ -89,6 +144,13 @@ def entries(now=None):
         out += from_market(live, now, _state["oi"])
     except Exception:
         traceback.print_exc()
+    hour = int(now // 3600) - 1  # the last finished hour
+    if hour > _state["premium_hour"]:
+        try:
+            out += from_premium(hour)
+            _state["premium_hour"] = hour  # only once read: a failed read tries again next check
+        except Exception:
+            traceback.print_exc()
     if now - _state["news_at"] >= NEWS_EVERY:
         _state["news_at"] = now
         new = []
