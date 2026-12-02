@@ -30,7 +30,7 @@ GUARD_LAST, GUARD_MAX_TRIPS, GUARD_LOSS = 10, 3, {"crypto": -10.0, "stocks": -10
 BASE_SIZE = {"crypto": ("CRYPTO_DOLLARS_PER_TRADE", "100"), "stocks": ("DOLLARS_PER_TRADE", "1000")}  # .env setting, default
 STAKE_BLOCK, STAKE_MAX = 10, 4  # autopilot earns x2..x4 trade size by its latest blocks of 10 closed trades each making money
 KEEP = ("pending", "log", "traders", "last_check", "ap", "security", "graduates", "promoted")
-NEW_AP = {"on": False, "forced": False, "guard_since": "", "guard_trips": [], "resume": False}
+NEW_AP = {"on": False, "forced": False, "guard_since": "", "guard_trips": [], "resume": False, "user_off": False}
 
 lock = threading.RLock()
 wake = threading.Event()
@@ -131,6 +131,11 @@ def graduation():
     if S["promoted"] and not promoted:
         log("Crypto autopilot back to its own rule (strong picks, 24h holds)")
     S["promoted"] = promoted
+    a = ap("crypto")
+    # graduation is the proof the autopilot needs: trade by it (paper), unless you switched it off or the guard paused it
+    if promoted and not (a["on"] or a["user_off"] or a["resume"]):
+        a.update(on=True, forced=False, guard_since=datetime.now().isoformat(timespec="seconds"), guard_trips=[], resume=False)
+        log("Crypto autopilot ON: trading by its graduated practice strategies (paper, loss guard active)")
     S["grad"] = sorted(rows, key=lambda r: (-r["ok"], -sum(r["checks"].values()), -r["n"]))[:40]
 
 
@@ -274,6 +279,7 @@ def guard(m):
     a["guard_since"] = datetime.now().isoformat(timespec="seconds")  # judge the relearned model on fresh trades only
     if len(a["guard_trips"]) >= GUARD_MAX_TRIPS:
         a["forced"] = a["resume"] = False
+        a["user_off"] = True  # waits for the user, even if a strategy graduates
         log(f"{m.title()} autopilot STOPPED: loss guard tripped {GUARD_MAX_TRIPS} times in 24h. Review before turning it back on.")
         return
     a["resume"] = True
@@ -303,6 +309,11 @@ def unlocked(m):
     return bool((((S["model"] or {}).get(m) or {}).get("live") or {}).get("edge"))
 
 
+def proven(m):
+    """May this market's autopilot trade on its own: its model shows a live edge, or (crypto) a practice strategy graduated."""
+    return unlocked(m) or (m == "crypto" and any(k in shadow.STRATEGIES for k in S["promoted"]))
+
+
 def retrain(only=None):
     """Runs learn.py in the background (only: which models, default all). Turns a market's autopilot off if its edge
     is gone; resumes guard pauses."""
@@ -326,12 +337,12 @@ def retrain(only=None):
             log(f"Rescored {n} waiting stock trade(s) with the relearned model")
         for m in MARKETS:
             a = ap(m)
-            if a["on"] and not a["forced"] and not unlocked(m):
+            if a["on"] and not a["forced"] and not proven(m):
                 a["on"] = False
                 log(f"{m.title()} autopilot turned OFF: the live track record no longer shows an edge")
             if a["resume"]:
                 a["resume"] = False
-                if a["forced"] or unlocked(m):
+                if a["forced"] or proven(m):
                     a["on"] = True
                     log(f"{m.title()} autopilot resumed with the relearned model")
         publish()
@@ -374,7 +385,7 @@ def run_autopilot(m):
     """Copy a market's most profitable-looking STRONG proposals by itself, at most a few per check. Stocks: buys only.
     Only while switched on, and unlocked by a live edge or started as an experiment by the user."""
     a = ap(m)
-    if not (a["on"] and (a["forced"] or unlocked(m))):
+    if not (a["on"] and (a["forced"] or proven(m))):
         return
     mine = (lambda x: x["kind"] == "crypto") if m == "crypto" else (lambda x: x["kind"] == "pelosi" and x["side"] == "buy")
     rules = [k for k in S["promoted"] if k in shadow.STRATEGIES] if m == "crypto" else []  # graduated practice strategies
@@ -624,10 +635,10 @@ def set_autopilot(on, force=False, m="crypto"):
         return "Unknown market"
     with lock:
         a = ap(m)
-        if on and not (force or unlocked(m)):
+        if on and not (force or proven(m)):
             return (f"{m.title()} autopilot is locked until STRONG trades average +0.5% or more and beat WEAK ones live. "
                     "Use Run experiment to try it anyway.")
-        a.update(on=on, forced=bool(on and not unlocked(m)), guard_since=datetime.now().isoformat(timespec="seconds"),
+        a.update(on=on, forced=bool(on and not proven(m)), user_off=not on, guard_since=datetime.now().isoformat(timespec="seconds"),
                  guard_trips=[], resume=False)
         what = ("copies STRONG crypto trades (its model's top 20%) by expected profit" if m == "crypto"
                 else "buys STRONG House and insider trades (their model's top 20%) by expected profit")
@@ -714,7 +725,7 @@ if __name__ == "__main__":
     S["model"] = model_summary()
     rescore()  # the model may have been relearned while the app was stopped
     for m in MARKETS:
-        if ap(m)["on"] and not ap(m)["forced"] and not unlocked(m):
+        if ap(m)["on"] and not ap(m)["forced"] and not proven(m):
             ap(m)["on"] = False  # never resume autopilot on an unproven model unless the user started it as an experiment
         S["auto"][m] = auto_stats(m)
     graduation()

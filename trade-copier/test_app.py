@@ -142,6 +142,7 @@ print("graduation tests pass")
 calls = {"congress": 0, "crypto": 0}
 copier.check_pelosi = lambda pending, log, insiders=False: insiders or calls.__setitem__("congress", calls["congress"] + 1)
 crypto_copier.check_crypto = lambda pending, log: calls.__setitem__("crypto", calls["crypto"] + 1) or []
+_graduation = app.graduation
 app.refresh_accounts = app.security_check = app.graduation = lambda: None
 app.practice = lambda *a, **k: None   # no network in tests (practice books: test_shadow.py)
 app.last_congress = 0.0
@@ -229,5 +230,22 @@ got.clear()
 app.S["pending"] = [{"kind": "crypto", "coin": "S9", "title": "S9", "side": "short", "score": 80, "tier": "strong", "feats": {"regime": "BTC 7d: with trade"}}]
 app.run_autopilot("crypto")
 assert got == [("S9", 48, False)], got   # taken by the other graduate, with its own 48h hold
+# a graduate is proof enough: the autopilot trades by it with no model edge and no experiment flag
+A.update(on=True, forced=False); app.S["model"]["crypto"]["live"]["edge"] = False
+app.S["pending"] = [{"kind": "crypto", "coin": "S9", "title": "S9", "side": "short", "score": 80, "tier": "strong", "feats": {"regime": "BTC 7d: with trade"}}]
+got.clear(); app.run_autopilot("crypto"); assert got == [("S9", 48, False)], got
 app.S["promoted"] = []
 print("promoted strategy tests pass")
+
+# graduation switches a stopped crypto autopilot on, unless you switched it off or the loss guard paused/stopped it
+_shadow_trades, _fast = app.shadow.trades, app.fast_track
+app.shadow.trades = lambda: {"Tourney: strong, 48h, with BTC's week": ([], 0)}
+app.fast_track = lambda k, closed: {**app.grade([]), "fast": True}
+for user_off, resume, turns_on in ((False, False, True), (True, False, False), (False, True, False)):
+    A.update(on=False, forced=False, user_off=user_off, resume=resume); app.S["log"] = []
+    _graduation()
+    assert A["on"] is turns_on and app.S["promoted"] == ["Tourney: strong, 48h, with BTC's week"], (user_off, resume, A)
+app.set_autopilot(False); assert A["user_off"]
+app.shadow.trades, app.fast_track = _shadow_trades, _fast
+app.S["promoted"] = []; A.update(on=False, user_off=False, resume=False)
+print("graduation auto-on tests pass")
