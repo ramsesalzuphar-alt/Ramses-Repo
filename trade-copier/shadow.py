@@ -11,6 +11,8 @@ from signals import SIGNALS  # own-trade books: they pick their trades themselve
 FILE = cc.HERE / "shadow.json"
 SIZE = 100.0
 MAX_HOURS = 72  # shortcut: a trader who leaves the watched list can't be seen exiting; close after 3 days instead
+LATE = timedelta(hours=2)  # this far past its time limit, the copier was off at the real exit: no honest price to record
+OUTAGE = "2026-12-01T18:27:12"  # first update after 11 days off closed 1,892 overdue "12-72h" trades at once: not counted
 STRATEGIES = {  # name -> (tiers taken: each model's top 20% = strong, bottom 20% = weak; learned exits?; scout finds only?)
     "Every proposal": (("strong", "mid", "weak", None), True, False),
     "Strong (the autopilot's rule)": (("strong",), True, False),
@@ -119,6 +121,9 @@ def update(mids, holdings=None, now=None):
             r = (px / p["entry"] - 1) * (1 if p["side"] == "long" else -1)
             tp, sl, mh = cc.rule_of({"auto": True, "exit": p.get("exit")})  # quick books: TP only, no hold (that's p's)
             age = now - datetime.fromisoformat(p["opened"])
+            if age > timedelta(hours=p.get("hold") or min(mh or MAX_HOURS, MAX_HOURS)) + LATE:
+                del b["open"][key]
+                continue
             if p.get("hold"):  # held exactly as the model was graded: no rule, no following the trader
                 why = ("quick take profit" if p.get("quick") and tp and r >= tp else
                        f"{p['hold']}h hold" if age >= timedelta(hours=p["hold"]) else None)
@@ -138,4 +143,4 @@ def update(mids, holdings=None, now=None):
 def trades():
     """{strategy: closed practice trades, oldest first}, plus how many each has open."""
     book = load()
-    return {name: (b["closed"], len(b["open"])) for name, b in book.items()}
+    return {name: ([h for h in b["closed"] if h["time"] != OUTAGE], len(b["open"])) for name, b in book.items()}

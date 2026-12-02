@@ -109,3 +109,17 @@ assert not shadow.takes("US coins: strong shorts only, 24h", _x("ETH", "long"), 
 assert shadow.takes("Tourney: strong, 24h, with BTC's week", _x("FARTCOIN"), set(), _now)
 assert shadow.hold_of("US coins: strong, 48h, with BTC's week") == 48 and shadow.quick("US coins: strong, quick take profit, with BTC's week")
 print("US coin book tests pass")
+
+# copier off past a trade's exit time: the trade is dropped, not recorded at a much later price; the 2026-12-01 batch isn't counted
+shadow.FILE.unlink()
+shadow.open_new([item("S", "SOL", "short", "strong")], scouted=set(), now=t0)
+shadow.update({"SOL": "99.9"}, now=t0 + timedelta(hours=27))
+tr = shadow.trades()
+assert tr["Strong, held 24h (as graded)"] == ([], 0) and tr["Tourney: strong, 48h, any market"] == ([], 1)
+shadow.update({"SOL": "99.9"}, now=t0 + timedelta(days=11))
+assert all(t == ([], 0) for t in shadow.trades().values())
+_b = shadow.load()
+_b["Every proposal"]["closed"] = [{"time": shadow.OUTAGE, "pnl": 9}, {"time": "2026-12-01T19:12:13", "pnl": 1}]
+shadow.save(_b)
+assert [h["pnl"] for h in shadow.trades()["Every proposal"][0]] == [1]
+print("outage tests pass")
