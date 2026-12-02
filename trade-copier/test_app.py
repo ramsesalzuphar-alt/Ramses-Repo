@@ -249,3 +249,11 @@ app.set_autopilot(False); assert A["user_off"]
 app.shadow.trades, app.fast_track = _shadow_trades, _fast
 app.S["promoted"] = []; A.update(on=False, user_off=False, resume=False)
 print("graduation auto-on tests pass")
+
+# a practice book must still make money without the copied trader who made it the most; own-trade books count whole
+_t = lambda addr, pnl: {"addr": addr, "pnl": pnl}
+assert app.without_top([_t("a", 50), _t("b", 10), _t("b", -2)]) == 8
+assert app.without_top([_t("a", 50), _t("b", -20)]) == -20          # only one trader wins: fails the check
+assert app.without_top([_t("own", 5), _t("own", 3)]) == 8 and app.without_top([]) == 0
+print("top-trader dependence tests pass")
+assert app.without_top([{"pnl": 4}, {"pnl": 1}]) == 5               # trades with no trader on record count whole

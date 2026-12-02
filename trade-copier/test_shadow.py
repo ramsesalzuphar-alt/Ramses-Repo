@@ -76,7 +76,9 @@ app.grade = lambda t: {"n": 60, "days": 31, "avg": 0.01 if t is shadow.trades()[
                        "net": 1, "drawdown": 0, "checks": {}, "ok": False}
 app.S["promoted"] = []; app.graduation(); assert app.S["promoted"] == []
 app.grade = lambda t: {"n": 60, "days": 31, "avg": 0.02 if len(t) else 0.01, "net": 1, "drawdown": 0, "checks": {}, "ok": True}
+real_top, app.without_top = app.without_top, lambda c: 1   # faked grades: every book counts as broad-based
 app.graduation()
+app.without_top = real_top
 assert set(app.S["promoted"]) == set(shadow.STRATEGIES), app.S["promoted"]   # every graduate is used, not one winner
 assert len(shadow.trades()[app.S["promoted"][0]][0]) > 0   # best average first
 app.grade = real_grade

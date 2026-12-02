@@ -189,6 +189,8 @@ def fast_track(name, closed):
     30 days can start in the past), AND it confirms live (FAST_N+ trades over FAST_DAYS+ days, avg +0.5%+, in profit).
     Fast track only promotes it to the paper autopilot; real money still needs the full live graduation."""
     live, rp = grade(closed), replay.load()["strategies"].get(name)
+    live["checks"]["profitable without its top trader"] = broad = without_top(closed) > 0
+    live["ok"] = live["ok"] and broad
     g = grade(rp) if rp is not None else None
     # blind replay fills every day the strategy has no live trades (before it started, or while the copier was off)
     live_days = {h["time"][:10] for h in closed}
@@ -200,7 +202,17 @@ def fast_track(name, closed):
     # BTC's closes are only needed (and fetched) once a strategy has enough trading days to pass
     ev = evidence(closed, btc_daily() if len({h["time"][:10] for h in closed}) >= EVID_DAYS else {})
     return {**live, "replay": g and {k: g[k] for k in ("n", "days", "avg", "net", "checks", "ok")}, "evidence": ev,
-            "fast": fast or ev["ok"]}
+            "fast": (fast or ev["ok"]) and broad}
+
+
+def without_top(closed):
+    """Net profit of a practice book's trades without the copied trader who made it the most: a book that only wins
+    through one trader stops winning when that trader stops. Own-trade books (one signal, no trader) count whole."""
+    net = Counter()
+    for h in closed:
+        net[h.get("addr")] += h["pnl"]
+    top = max((a for a in net if a not in (None, "own")), key=net.get, default=None)
+    return sum(net.values()) - (net[top] if top else 0)
 
 
 def replay_daily():
