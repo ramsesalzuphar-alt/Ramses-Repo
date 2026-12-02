@@ -2,6 +2,7 @@
 import tempfile, pathlib
 from datetime import datetime, timedelta
 import shadow, crypto_copier as cc, app
+app.popup = lambda text: app.log(text)  # no desktop boxes during tests
 
 shadow.FILE = pathlib.Path(tempfile.mkdtemp()) / "shadow.json"   # never the real books
 app.shadow.FILE = shadow.FILE

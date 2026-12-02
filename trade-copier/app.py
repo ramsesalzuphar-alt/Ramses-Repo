@@ -96,6 +96,14 @@ def who(h):
     return ((h.get("feats") or {}).get("trader") or "").replace("trader ", "") or None
 
 
+def popup(text):
+    """Tell the user something that needs them: in the activity log, and as a desktop message box on top of everything."""
+    log(" ".join(text.split()))  # one line in the activity log
+    if os.name == "nt":  # its own thread: the box waits for OK without holding up the copier
+        import ctypes
+        threading.Thread(target=ctypes.windll.user32.MessageBoxW, args=(0, text, "Trade copier", 0x40 | 0x40000), daemon=True).start()
+
+
 def graduation():
     """Grade every strategy: each market's whole autopilot, and copying each trader/member (once they have 10+ trades).
     Tells you when one graduates (ready to consider real money) or loses it."""
@@ -125,6 +133,11 @@ def graduation():
     for k in promoted:
         if k not in S["promoted"]:
             log(f"Crypto autopilot now also trades by the graduated practice strategy '{k}' (paper only)")
+            if k.startswith("US coins:"):
+                popup(f"A US-tradable crypto strategy graduated: '{k}'.\n\nYour steps for real money:\n"
+                      "1. Open a Kraken Pro account, verify your identity and enable US derivatives (perpetuals).\n"
+                      "2. Tell Claude \"connect Kraken\" to build the trade-only connection (no withdrawals, daily loss "
+                      "limit, kill switch). Start small.\n\nThe copier stays paper-only until you approve.")
     for k in S["promoted"]:
         if k not in promoted:
             log(f"Crypto autopilot stopped using '{k}': it no longer passes")

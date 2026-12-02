@@ -1,5 +1,7 @@
 """Autopilot per market: lock, experiment mode, profit-ranked copying, loss guard (pause -> relearn -> resume; 3 trips -> stop)."""
 import tempfile, pathlib, app, copier, crypto_copier
+boxes = []
+app.popup = boxes.append  # no desktop boxes during tests
 app.APP_FILE = pathlib.Path(tempfile.mkdtemp()) / "state.json"   # never touch the running app's real state
 app.shadow.FILE = app.APP_FILE.with_name("shadow.json")           # nor its practice books
 copied, bought, retrains = [], [], []
@@ -257,3 +259,13 @@ assert app.without_top([_t("a", 50), _t("b", -20)]) == -20          # only one t
 assert app.without_top([_t("own", 5), _t("own", 3)]) == 8 and app.without_top([]) == 0
 print("top-trader dependence tests pass")
 assert app.without_top([{"pnl": 4}, {"pnl": 1}]) == 5               # trades with no trader on record count whole
+
+# a US-tradable book graduating prompts the user's real-money steps once (not again while it stays promoted)
+_st, _ft = app.shadow.trades, app.fast_track
+app.shadow.trades = lambda: {"US coins: strong, 24h, with BTC's week": ([], 0)}
+app.fast_track = lambda k, closed: {**app.grade([]), "fast": True}
+app.S["promoted"] = []; boxes.clear()
+_graduation(); _graduation()
+assert len(boxes) == 1 and "Kraken Pro" in boxes[0] and "US coins: strong, 24h" in boxes[0], boxes
+app.shadow.trades, app.fast_track = _st, _ft; app.S["promoted"] = []
+print("US graduation prompt tests pass")
