@@ -28,6 +28,15 @@ for _t, _tn in ((("strong",), "strong"), (("strong", "mid"), "not weak")):
         for _d, _dn in ((None, "any market"), ("with", "with BTC's week"), ("against", "against BTC's week")):
             if (_t, _e, False, *([_d] if _d else [])) not in STRATEGIES.values():
                 STRATEGIES[f"Tourney: {_tn}, {_en}, {_dn}"] = (_t, _e, False, *([_d] if _d else []))
+# the same leaders, on only the coins a US account can trade legally (Hyperliquid bars US persons)
+# shortcut: Kraken Pro's US perpetuals as of Jun 2026 (Coinbase US lists a subset); add coins as US venues list them
+US_COINS = {"BTC", "ETH", "SOL", "XRP", "ADA", "LINK", "DOGE", "LTC", "AVAX"}
+for _name, _spec in (("strong, 24h, with BTC's week", (("strong",), "24h", False, "with")),
+                     ("strong, 48h, with BTC's week", (("strong",), "48h", False, "with")),
+                     ("not weak, 48h, with BTC's week", (("strong", "mid"), "48h", False, "with")),
+                     ("strong, quick take profit, with BTC's week", (("strong",), "tp", False, "with")),
+                     ("strong shorts only, 24h", (("strong",), "24h", False, "shorts"))):
+    STRATEGIES[f"US coins: {_name}"] = (*_spec, "us")
 
 
 def hold_of(name):
@@ -47,9 +56,9 @@ def takes(name, x, scouted, now):
     tiers, _, scout_only, *only = STRATEGIES[name]
     regime = (x.get("feats") or {}).get("regime", "")
     return (x.get("tier") in tiers and not (scout_only and x["addr"] not in scouted)
-            and not (only == ["weekdays"] and now.weekday() >= 5)
-            and not (only == ["with"] and "with" not in regime) and not (only == ["against"] and "against" not in regime)
-            and not (only == ["shorts"] and x["side"] != "short"))
+            and not ("weekdays" in only and now.weekday() >= 5)
+            and not ("with" in only and "with" not in regime) and not ("against" in only and "against" not in regime)
+            and not ("shorts" in only and x["side"] != "short") and not ("us" in only and x["coin"] not in US_COINS))
 
 
 def load():

@@ -136,7 +136,7 @@ def graduation():
     if promoted and not (a["on"] or a["user_off"] or a["resume"]):
         a.update(on=True, forced=False, guard_since=datetime.now().isoformat(timespec="seconds"), guard_trips=[], resume=False)
         log("Crypto autopilot ON: trading by its graduated practice strategies (paper, loss guard active)")
-    S["grad"] = sorted(rows, key=lambda r: (-r["ok"], -sum(r["checks"].values()), -r["n"]))[:40]
+    S["grad"] = sorted(rows, key=lambda r: (-r["ok"], -sum(r["checks"].values()), -r["n"]))[:60]
 
 
 _btc = {"at": 0.0, "d": {}}
@@ -243,8 +243,9 @@ def practice_board():
             run += h["pnl"]
             curve.append(round(run, 2))
         out.append({"name": name, "open": n_open, "tiers": [t or "unscored" for t in tiers], "exit": exits.get(e) or f"hold {e}",
-                    "filter": {"with": "with BTC's week", "against": "against BTC's week", "weekdays": "weekdays only", "shorts": "shorts only", "own": "its own trades (no trader copied)"}.get(
-                        only[0] if only else None, "scout finds only" if scout_only else "any market"),
+                    "filter": ", ".join({"with": "with BTC's week", "against": "against BTC's week", "weekdays": "weekdays only", "shorts": "shorts only",
+                                         "own": "its own trades (no trader copied)", "us": "US-tradable coins only"}[o] for o in only)
+                              or ("scout finds only" if scout_only else "any market"),
                     "win": sum(h["pnl"] > 0 for h in closed) / len(closed) if closed else None,
                     "curve": curve[-150:], "last": closed[-1] if closed else None, "promoted": name in S["promoted"],
                     **fast_track(name, closed)})

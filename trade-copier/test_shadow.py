@@ -98,3 +98,13 @@ shadow.open_new([item("S", "SOL", "short", "strong"), item("A", "ETH", "long", "
 assert list(shadow.load()["Strong shorts only, held 24h"]["open"]) == ["S:SOL:short"]
 assert next(b for b in app.practice_board()["strategies"] if b["name"] == "Strong shorts only, held 24h")["filter"] == "shorts only"
 print("shorts-only book tests pass")
+
+# US books: the same rule on only the coins a US account can trade; filters combine
+_x = lambda coin, side="short": {"tier": "strong", "addr": "a", "coin": coin, "side": side, "feats": {"regime": "BTC 7d: with trade"}}
+_now = datetime(2026, 12, 2, 12)
+assert shadow.takes("US coins: strong, 24h, with BTC's week", _x("BTC"), set(), _now)
+assert not shadow.takes("US coins: strong, 24h, with BTC's week", _x("FARTCOIN"), set(), _now)
+assert not shadow.takes("US coins: strong shorts only, 24h", _x("ETH", "long"), set(), _now)
+assert shadow.takes("Tourney: strong, 24h, with BTC's week", _x("FARTCOIN"), set(), _now)
+assert shadow.hold_of("US coins: strong, 48h, with BTC's week") == 48 and shadow.quick("US coins: strong, quick take profit, with BTC's week")
+print("US coin book tests pass")
