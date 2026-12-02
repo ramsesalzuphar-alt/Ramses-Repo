@@ -492,6 +492,10 @@ def decide_pelosi(item, auto=False, stake=1, limit=None, qty=None):
         return f"Already holding a copy of {action[2]['symbol']}, not bought again"
     if action[0] == "POST" and alpaca("GET", f"/v2/assets/{action[2]['symbol']}")[0] != 200:
         return f"Alpaca can't trade {action[2]['symbol']}, skipped"
+    if action[0] == "POST":  # a sale still waiting to fill (e.g. placed after hours): Alpaca rejects a buy as a wash trade
+        st, open_ = alpaca("GET", f"/v2/orders?status=open&symbols={action[2]['symbol']}")
+        if st == 200 and open_:
+            return f"An order for {action[2]['symbol']} is still waiting to fill, not bought now"
     st, r = place(*action)
     if st < 300 and action[0] == "POST":  # remember who you copied it from: their full sale sells it automatically
         sources = json.loads(SOURCES_FILE.read_text()) if SOURCES_FILE.exists() else {}

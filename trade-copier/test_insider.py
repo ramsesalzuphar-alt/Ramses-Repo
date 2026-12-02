@@ -69,6 +69,12 @@ assert copier.decide_pelosi(_buy, auto=True).startswith("Done") and len(_placed)
 assert "not bought again" in copier.decide_pelosi({**_buy, "trade": {**_buy["trade"], "Representative": "Roe Ann"}}, auto=True) and len(_placed) == 1
 assert copier.decide_pelosi(_buy).startswith("Done") and len(_placed) == 2
 print("buy-once tests pass")
+# a sale of the stock still waiting to fill: the buy waits instead of being rejected as a wash trade
+copier.SOURCES_FILE.unlink()
+copier.alpaca = lambda m, path, body=None: (200, [{"id": "x", "side": "sell"}]) if "/v2/orders" in path else (200, {})
+assert "still waiting to fill" in copier.decide_pelosi(_buy, auto=True) and len(_placed) == 2
+copier.alpaca = lambda *a, **k: (200, {})
+print("open-order tests pass")
 assert not insider.tradable("NONE") and insider.tradable("NOW")
 
 # live feed: a filing the SEC fails to serve (e.g. 502) is retried next check, not lost; one that read fine isn't re-read
