@@ -59,3 +59,6 @@ replay.load = lambda: {"made": "x", "strategies": {"G": gap_rp}}
 ft = app.fast_track("G", gap_live)
 assert ft["fast"], ft   # without the gap filled the record would have only 9 live days
 print("gap-fill tests pass")
+import copier
+assert replay.predict is copier.predict_for_trader   # scored like the live copier (per-trader models), not pooled only
+print("replay scoring tests pass")

@@ -10,7 +10,7 @@ finds only' isn't replayed for the same reason.
 import json, os, sys, time
 from datetime import datetime, timezone
 import learn, shadow, crypto_copier as cc
-from copier import predict
+from copier import predict_for_trader as predict  # scored like the live copier: each trader's own model when they have one
 
 FILE = cc.HERE / "replay.json"
 H = learn.H
@@ -118,7 +118,7 @@ def run(n_traders=100, now=None):
         today = [x for x in rows if day <= x[0] < min(day + 24 * H, last)]
         if len(train) < 200 or not today:
             continue
-        m = learn.fit(train)
+        m = learn.fit_personal(train)
         weak, strong = learn.score_bars([predict(m, f)[0] for f, _ in train])
         for t, coin, side, exited, feats, _ in today:
             s = predict(m, feats)[0]
