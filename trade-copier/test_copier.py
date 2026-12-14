@@ -105,7 +105,7 @@ print("per-trader tests pass")
 import json as _json, tempfile as _tf, pathlib as _pl, copier as cp
 d = _pl.Path(_tf.mkdtemp())
 cp.SEEN_FILE, cp.DOCS_FILE, cp.SOURCES_FILE = d / "seen.json", d / "docs.json", d / "src.json"
-cp.STOCK_EVENTS, cp.STOCK_HISTORY, cp.MY_ORDERS = d / "events.jsonl", d / "hist.json", d / "orders.json"   # never the real files
+cp.STOCK_EVENTS, cp.STOCK_HISTORY, cp.MY_ORDERS, cp.ORDERS_LOG = d / "events.jsonl", d / "hist.json", d / "orders.json", d / "olog.jsonl"   # never the real files
 cp.load_model = lambda name: None
 mk = lambda rep, sym, kind, rng: {"Representative": rep, "Last": rep.split()[-1], "Ticker": sym, "AssetType": "ST",
                                   "Transaction": kind, "TransactionDate": "11/01/2026", "ReportDate": "11/05/2026", "Range": rng}
@@ -224,6 +224,8 @@ def fake_alpaca2(m, path, body=None):
 cp.alpaca, cp.load_env = fake_alpaca2, (lambda: None)
 cp.place("POST", "/v2/orders", {}); cp.place("DELETE", "/v2/positions/AAA")
 assert cp.foreign_orders() == []                       # only the copier traded: nothing flagged
+_log = [_json.loads(l) for l in cp.ORDERS_LOG.read_text().splitlines()]   # every order is kept, with what sent it
+assert [(o["method"], o["path"]) for o in _log[-2:]] == [("POST", "/v2/orders"), ("DELETE", "/v2/positions/AAA")] and _log[-1]["by"], _log
 account.append({"id": "stranger", "side": "buy", "symbol": "TSLA", "created_at": "2026-11-10T18:05:00Z"})
 assert cp.foreign_orders() == ["buy TSLA at 2026-11-10 18:05 UTC"], cp.foreign_orders()
 cp.reset_orders(); account[:] = []

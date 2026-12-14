@@ -520,9 +520,17 @@ def reset_orders():
     my_orders()
 
 
+ORDERS_LOG = HERE / "orders_log.jsonl"
+
+
 def place(method, path, body=None):
     """Send an order to Alpaca and remember its ID as the copier's own (POST /orders and DELETE /positions both return one)."""
     st, r = alpaca(method, path, body)
+    import traceback  # every order, kept for good: who sent it (the activity log only keeps its last 200 lines)
+    with ORDERS_LOG.open("a") as f:
+        f.write(json.dumps({"time": datetime.now().isoformat(timespec="seconds"), "method": method, "path": path, "body": body,
+                            "status": st, "id": r.get("id") if isinstance(r, dict) else None,
+                            "by": " > ".join(fr.name for fr in traceback.extract_stack()[-6:-1])}) + "\n")
     if st < 300 and isinstance(r, dict) and r.get("id"):
         mine = my_orders()
         mine["ids"].append(r["id"])
