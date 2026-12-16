@@ -52,6 +52,15 @@ assert signals.from_premium(H0) == [(signals.PREMIUM, "SOL", "long")]
 signals.binance = up("90")     # yesterday closed below the average (today's unfinished 999 doesn't count)
 assert signals.from_premium(H0) == []
 signals.coinbase, signals.binance, signals.traceback.print_exc = real
+# USDT premium: day 100 closes far above its usual ~$1 -> long every premium coin; ordinary days and thin history: nothing
+cl = {d: 1 + 0.0002 * (d % 3) for d in range(30, 100)}
+assert signals.usdt_z({**cl, 100: 1.002}, 100) > 1.5 and abs(signals.usdt_z({**cl, 100: 1.0002}, 100)) < 1.5
+assert signals.usdt_z({d: v for d, v in cl.items() if d > 70} | {100: 1.002}, 100) is None   # only 29 prior days
+real = signals.get
+signals.get = lambda url: __import__("json").dumps([[d * 86400, 0, 0, 0, v, 1] for d, v in {**cl, 100: 1.002}.items()]).encode()
+assert signals.from_usdt(100) == [(signals.USDT, c, "long") for c in signals.PREMIUM_COINS]
+assert signals.from_usdt(99) == []
+signals.get = real
 print("signal tests pass")
 
 # own-trade books: open once per coin/side at the current price, close only after their hold, graded like the rest

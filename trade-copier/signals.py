@@ -29,11 +29,17 @@ news_name = lambda h: f"Own: news sentiment, {h}h"
 PREMIUM = "Own: Coinbase premium while BTC is above its 200-day average, 24h"
 PREMIUM_COINS = "BTC ETH SOL XRP ADA LINK DOGE LTC AVAX AAVE APT CRV NEAR SUI UNI ARB INJ ZEC".split()
 PREMIUM_Z, PREMIUM_AVG, PREMIUM_BACK = 2.5, 12, 720  # 12h average premium, 2.5+ sd above its own last 30 days
+# USDT premium: Tether trading above $1 on Coinbase = offshore buyers paying up for dollars to buy crypto. Backtest
+# Sep 2021-Dec 2026 after fees and funding, z >= 1.5 -> long 72h: up in all 6 periods and above always-long in all 6 on
+# 140 coins never used to find it (+1.26% a trade); 5-6/6 on the coins it was found on
+USDT = "Own: USDT premium on Coinbase (z 1.5+), 72h"
+USDT_Z, USDT_BACK, USDT_MIN = 1.5, 60, 40  # day's close - $1 vs the prior 60 days (40+ of them)
 SIGNALS = {  # practice book -> hours each trade is held
     **{fund_name(side, t, h): h for t, h in FUNDING for side in ("short", "long")},
     **{oi_name(way, j, h): h for j, h in OI for way in ("with the move", "against the move")},
     **{news_name(h): h for h in NEWS_HOLDS},
     PREMIUM: 24,
+    USDT: 72,
 }
 NAMES = {"BTC": r"bitcoin|btc", "ETH": r"ethereum|ether\b|eth\b", "SOL": r"solana|\bsol\b", "XRP": r"\bxrp\b|ripple",
          "DOGE": r"dogecoin|\bdoge\b", "ADA": r"cardano", "AVAX": r"avalanche|\bavax\b", "LINK": r"chainlink",
@@ -41,7 +47,7 @@ NAMES = {"BTC": r"bitcoin|btc", "ETH": r"ethereum|ether\b|eth\b", "SOL": r"solan
          "TON": r"toncoin|\bton\b", "NEAR": r"near protocol", "UNI": r"uniswap", "AAVE": r"\baave\b", "TRX": r"\btron\b|\btrx\b"}
 UP = r"surge|soar|rall(y|ies)|jump|record high|all-time high|approv|etf inflow|partnership|adopt|upgrade|bullish|breakout|buy(s|ing)? \$"
 DOWN = r"hack|exploit|drain|lawsuit|sues|charged|ban(s|ned)?\b|crash|plunge|tumble|delist|outage|halt|bearish|liquidat|selloff|sell-off|fraud"
-_state = {"oi": [], "news_at": 0.0, "seen": set(), "premium_hour": 0}
+_state = {"oi": [], "news_at": 0.0, "seen": set(), "premium_hour": 0, "usdt_day": 0}
 
 
 def news_score(title):
@@ -134,6 +140,21 @@ def from_premium(h):
     return out
 
 
+def usdt_z(closes, day):
+    """How unusual USDT's Coinbase price was on finished UTC day `day`: its close vs the prior 60 days', in standard
+    deviations; None without 40+ of them. closes = {day: close}."""
+    w = [closes[d] for d in range(day - USDT_BACK, day) if d in closes]
+    sd = statistics.pstdev(w) if day in closes and len(w) >= USDT_MIN else 0
+    return (closes[day] - statistics.fmean(w)) / sd if sd else None
+
+
+def from_usdt(day):
+    """Long every premium coin when USDT closed day `day` unusually far above its usual price (1 read a day)."""
+    rows = json.loads(get("https://api.exchange.coinbase.com/products/USDT-USD/candles?granularity=86400"))
+    z = usdt_z({r[0] // 86400: r[4] for r in rows}, day)
+    return [(USDT, coin, "long") for coin in PREMIUM_COINS] if z is not None and z >= USDT_Z else []
+
+
 def entries(now=None):
     """[(book, coin, side)] every signal would trade right now."""
     now = now or time.time()
@@ -149,6 +170,13 @@ def entries(now=None):
         try:
             out += from_premium(hour)
             _state["premium_hour"] = hour  # only once read: a failed read tries again next check
+        except Exception:
+            traceback.print_exc()
+    day = int(now // 86400) - 1  # the last finished UTC day
+    if day > _state["usdt_day"]:
+        try:
+            out += from_usdt(day)
+            _state["usdt_day"] = day
         except Exception:
             traceback.print_exc()
     if now - _state["news_at"] >= NEWS_EVERY:

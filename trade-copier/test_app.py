@@ -25,7 +25,7 @@ class Clock:  # controllable clock: guard windows are judged by time
 app.datetime = Clock
 
 rule = {"strong": 60, "weak": 45, "min_each": 20}
-app.S.update(pending=[], log=[], ap={m: dict(app.NEW_AP, guard_trips=[]) for m in app.MARKETS})  # not the real app's saved state
+app.S.update(pending=[], log=[], promoted=[], ap={m: dict(app.NEW_AP, guard_trips=[]) for m in app.MARKETS})  # not the real app's saved state
 app.S["model"] = {"trained": "2026-11-09T10:00", "rule": rule, "crypto": {"live": {"edge": False}}, "stocks": {"live": {"edge": False}}}
 A = app.ap("crypto")
 
