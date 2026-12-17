@@ -47,10 +47,13 @@ signals.coinbase = fake_coinbase
 up = lambda last: lambda coin, iv, n: ([[0, 0, 0, 0, "100"]] * 199 + [[0, 0, 0, 0, last]] + [[0, 0, 0, 0, "999"]] if iv == "1d"
                                        else [[k * 3_600_000, 0, 0, 0, str(v)] for k, v in sp.items()])
 signals.traceback.print_exc = lambda: None
-signals.binance = up("110")
-assert signals.from_premium(H0) == [(signals.PREMIUM, "SOL", "long")]
+signals.binance = up("110")     # flat price = not up over 24h, so the dip book buys too
+assert signals.from_premium(H0) == [(signals.PREMIUM, "SOL", "long"), (signals.PREMIUM_DIP, "SOL", "long")]
 signals.binance = up("90")     # yesterday closed below the average (today's unfinished 999 doesn't count)
-assert signals.from_premium(H0) == []
+assert signals.from_premium(H0) == [(signals.PREMIUM_DIP, "SOL", "long")]
+sp[H0 - 24] = 99.0             # price up over the last 24h: premium still there, but no dip buy
+assert signals.premium_z(cb, sp, usd, H0) > 2.5 and signals.from_premium(H0) == []
+sp[H0 - 24] = 100.0
 signals.coinbase, signals.binance, signals.traceback.print_exc = real
 # USDT premium: day 100 closes far above its usual ~$1 -> long every premium coin; ordinary days and thin history: nothing
 cl = {d: 1 + 0.0002 * (d % 3) for d in range(30, 100)}

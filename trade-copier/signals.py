@@ -33,6 +33,10 @@ PREMIUM_Z, PREMIUM_AVG, PREMIUM_BACK = 2.5, 12, 720  # 12h average premium, 2.5+
 # Sep 2021-Dec 2026 after fees and funding, z >= 1.5 -> long 72h: up in all 6 periods and above always-long in all 6 on
 # 140 coins never used to find it (+1.26% a trade); 5-6/6 on the coins it was found on
 USDT = "Own: USDT premium on Coinbase (z 1.5+), 72h"
+# The same premium while the coin's price fell over the last 24h (US buyers absorbing a dip), in ANY BTC regime. Backtest
+# Sep 2021-Oct 2026 after fees and funding: up in all 6 periods on the US 9, 22 earlier and 36 never-tested coins
+# (+0.65..+1.04% a trade); premium with a rising price was 3-5/6. Below BTC's 200d average alone it was only 4-6/6
+PREMIUM_DIP = "Own: Coinbase premium while the price fell 24h, any market, 24h"
 USDT_Z, USDT_BACK, USDT_MIN = 1.5, 60, 40  # day's close - $1 vs the prior 60 days (40+ of them)
 SIGNALS = {  # practice book -> hours each trade is held
     **{fund_name(side, t, h): h for t, h in FUNDING for side in ("short", "long")},
@@ -40,6 +44,7 @@ SIGNALS = {  # practice book -> hours each trade is held
     **{news_name(h): h for h in NEWS_HOLDS},
     PREMIUM: 24,
     USDT: 72,
+    PREMIUM_DIP: 24,
 }
 NAMES = {"BTC": r"bitcoin|btc", "ETH": r"ethereum|ether\b|eth\b", "SOL": r"solana|\bsol\b", "XRP": r"\bxrp\b|ripple",
          "DOGE": r"dogecoin|\bdoge\b", "ADA": r"cardano", "AVAX": r"avalanche|\bavax\b", "LINK": r"chainlink",
@@ -124,17 +129,19 @@ def binance(coin, interval, limit):
 
 
 def from_premium(h):
-    """Coinbase-premium buys after hour h closed. About 75 price reads, and only while BTC's last finished day closed
-    above its 200-day average (a 1-read check)."""
+    """Coinbase-premium buys after hour h closed (about 75 price reads): PREMIUM while BTC's last finished day closed
+    above its 200-day average, PREMIUM_DIP in any market when the coin's price is down over the last 24h."""
     days = [float(k[4]) for k in binance("BTC", "1d", 201)[:-1]]  # the last row is today, unfinished
-    if len(days) < 200 or days[-1] <= statistics.fmean(days):
-        return []
+    up = len(days) >= 200 and days[-1] > statistics.fmean(days)
     usd, out = coinbase("USDT", h), []
     for coin in PREMIUM_COINS:
         try:
-            z = premium_z(coinbase(coin, h), {k[0] // 3_600_000: float(k[4]) for k in binance(coin, "1h", 1000)}, usd, h)
+            sp = {k[0] // 3_600_000: float(k[4]) for k in binance(coin, "1h", 1000)}
+            z = premium_z(coinbase(coin, h), sp, usd, h)
             if z is not None and z >= PREMIUM_Z:
-                out.append((PREMIUM, coin, "long"))
+                out += [(PREMIUM, coin, "long")] * up
+                if h in sp and h - 24 in sp and sp[h] <= sp[h - 24]:
+                    out.append((PREMIUM_DIP, coin, "long"))
         except Exception:  # one coin's prices failing must not cost the others their signal
             traceback.print_exc()
     return out
