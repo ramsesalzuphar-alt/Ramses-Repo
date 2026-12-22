@@ -37,6 +37,9 @@ USDT = "Own: USDT premium on Coinbase (z 1.5+), 72h"
 # Sep 2021-Oct 2026 after fees and funding: up in all 6 periods on the US 9, 22 earlier and 36 never-tested coins
 # (+0.65..+1.04% a trade); premium with a rising price was 3-5/6. Below BTC's 200d average alone it was only 4-6/6
 PREMIUM_DIP = "Own: Coinbase premium while the price fell 24h, any market, 24h"
+# The dip buys whose premium is still building (last 3h above the 12h average), not fading. Same backtest: up in all 6
+# periods on 4 coin groups, the last one (68 coins) checked once at the end (+0.80..+1.30% a trade); fading was 4-5/6
+PREMIUM_RISING = "Own: Coinbase premium still building while the price fell 24h, any market, 24h"
 USDT_Z, USDT_BACK, USDT_MIN = 1.5, 60, 40  # day's close - $1 vs the prior 60 days (40+ of them)
 SIGNALS = {  # practice book -> hours each trade is held
     **{fund_name(side, t, h): h for t, h in FUNDING for side in ("short", "long")},
@@ -45,6 +48,7 @@ SIGNALS = {  # practice book -> hours each trade is held
     PREMIUM: 24,
     USDT: 72,
     PREMIUM_DIP: 24,
+    PREMIUM_RISING: 24,
 }
 NAMES = {"BTC": r"bitcoin|btc", "ETH": r"ethereum|ether\b|eth\b", "SOL": r"solana|\bsol\b", "XRP": r"\bxrp\b|ripple",
          "DOGE": r"dogecoin|\bdoge\b", "ADA": r"cardano", "AVAX": r"avalanche|\bavax\b", "LINK": r"chainlink",
@@ -98,15 +102,20 @@ def from_market(ctxs, now, snaps):
     return out
 
 
-def premium_z(cb, sp, usd, h):
-    """How unusual the Coinbase premium is at hour h: its 12h average in standard deviations from that average's own
-    previous 30 days; None without enough data. cb, sp, usd = {hour: close} of the coin on Coinbase in USD, on Binance
-    in USDT, and of USDT in USD."""
+def premiums(cb, sp, usd, h):
+    """{hour: Coinbase premium} for the 30 days up to hour h. cb, sp, usd = {hour: close} of the coin on Coinbase in USD,
+    on Binance in USDT, and of USDT in USD."""
     p, rate = {}, None
     for k in range(h - PREMIUM_BACK - PREMIUM_AVG, h + 1):
         rate = usd.get(k, rate)
         if k in cb and k in sp and rate:
             p[k] = cb[k] / (sp[k] * rate) - 1
+    return p
+
+
+def premium_z(p, h):
+    """How unusual the Coinbase premium (p = premiums()) is at hour h: its 12h average in standard deviations from that
+    average's own previous 30 days; None without enough data."""
     avg = {}
     for k in range(h - PREMIUM_BACK, h + 1):
         w = [p[j] for j in range(k - PREMIUM_AVG + 1, k + 1) if j in p]
@@ -115,6 +124,12 @@ def premium_z(cb, sp, usd, h):
     last = avg.pop(h, None)
     sd = statistics.pstdev(avg.values()) if last is not None and len(avg) >= 500 else 0
     return (last - statistics.fmean(avg.values())) / sd if sd else None
+
+
+def building(p, h):
+    """Is the premium's last 3h average above its 12h average? Only asked once premium_z found enough hours."""
+    mean = lambda n: statistics.fmean(p[k] for k in range(h - n + 1, h + 1) if k in p)
+    return mean(3) > mean(PREMIUM_AVG)
 
 
 def coinbase(coin, h):
@@ -130,18 +145,21 @@ def binance(coin, interval, limit):
 
 def from_premium(h):
     """Coinbase-premium buys after hour h closed (about 75 price reads): PREMIUM while BTC's last finished day closed
-    above its 200-day average, PREMIUM_DIP in any market when the coin's price is down over the last 24h."""
+    above its 200-day average, PREMIUM_DIP in any market when the coin's price is down over the last 24h, PREMIUM_RISING
+    when the premium is also still building."""
     days = [float(k[4]) for k in binance("BTC", "1d", 201)[:-1]]  # the last row is today, unfinished
     up = len(days) >= 200 and days[-1] > statistics.fmean(days)
     usd, out = coinbase("USDT", h), []
     for coin in PREMIUM_COINS:
         try:
             sp = {k[0] // 3_600_000: float(k[4]) for k in binance(coin, "1h", 1000)}
-            z = premium_z(coinbase(coin, h), sp, usd, h)
+            p = premiums(coinbase(coin, h), sp, usd, h)
+            z = premium_z(p, h)
             if z is not None and z >= PREMIUM_Z:
                 out += [(PREMIUM, coin, "long")] * up
                 if h in sp and h - 24 in sp and sp[h] <= sp[h - 24]:
                     out.append((PREMIUM_DIP, coin, "long"))
+                    out += [(PREMIUM_RISING, coin, "long")] * building(p, h)
         except Exception:  # one coin's prices failing must not cost the others their signal
             traceback.print_exc()
     return out

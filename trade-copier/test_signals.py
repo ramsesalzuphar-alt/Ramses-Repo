@@ -34,10 +34,11 @@ H0 = 500_000
 sp = {k: 100.0 for k in range(H0 - 899, H0 + 1)}
 cb = {k: 100 + 0.01 * (k % 5) + (1 if k > H0 - 6 else 0) for k in sp}
 usd = {k: 1.0 for k in sp}
-assert signals.premium_z(cb, sp, usd, H0) > 2.5 and abs(signals.premium_z(cb, sp, usd, H0 - 6)) < 2.5
-assert signals.premium_z(cb, sp, {k: 1.01 if k > H0 - 6 else 1.0 for k in sp}, H0) < 2.5   # USDT's own price, not a premium
-assert signals.premium_z({k: v for k, v in cb.items() if k > H0 - 400}, sp, usd, H0) is None  # too little history
-assert signals.premium_z({k: v for k, v in cb.items() if k != H0}, sp, usd, H0) is None       # no trade this hour
+pz = lambda *a: signals.premium_z(signals.premiums(*a), a[-1])
+assert pz(cb, sp, usd, H0) > 2.5 and abs(pz(cb, sp, usd, H0 - 6)) < 2.5
+assert pz(cb, sp, {k: 1.01 if k > H0 - 6 else 1.0 for k in sp}, H0) < 2.5   # USDT's own price, not a premium
+assert pz({k: v for k, v in cb.items() if k > H0 - 400}, sp, usd, H0) is None  # too little history
+assert pz({k: v for k, v in cb.items() if k != H0}, sp, usd, H0) is None       # no trade this hour
 def fake_coinbase(coin, h):
     if coin == "ETH":
         raise OSError("down")
@@ -48,11 +49,13 @@ up = lambda last: lambda coin, iv, n: ([[0, 0, 0, 0, "100"]] * 199 + [[0, 0, 0, 
                                        else [[k * 3_600_000, 0, 0, 0, str(v)] for k, v in sp.items()])
 signals.traceback.print_exc = lambda: None
 signals.binance = up("110")     # flat price = not up over 24h, so the dip book buys too
-assert signals.from_premium(H0) == [(signals.PREMIUM, "SOL", "long"), (signals.PREMIUM_DIP, "SOL", "long")]
+assert signals.from_premium(H0) == [(signals.PREMIUM, "SOL", "long"), (signals.PREMIUM_DIP, "SOL", "long"), (signals.PREMIUM_RISING, "SOL", "long")]
 signals.binance = up("90")     # yesterday closed below the average (today's unfinished 999 doesn't count)
+assert signals.from_premium(H0) == [(signals.PREMIUM_DIP, "SOL", "long"), (signals.PREMIUM_RISING, "SOL", "long")]
+cb.update({k: cb[k] + (-1 if k > H0 - 3 else 1) for k in (H0 - 8, H0 - 7, H0 - 6, H0 - 2, H0 - 1, H0)})  # same z, premium fading
 assert signals.from_premium(H0) == [(signals.PREMIUM_DIP, "SOL", "long")]
 sp[H0 - 24] = 99.0             # price up over the last 24h: premium still there, but no dip buy
-assert signals.premium_z(cb, sp, usd, H0) > 2.5 and signals.from_premium(H0) == []
+assert pz(cb, sp, usd, H0) > 2.5 and signals.from_premium(H0) == []
 sp[H0 - 24] = 100.0
 signals.coinbase, signals.binance, signals.traceback.print_exc = real
 # USDT premium: day 100 closes far above its usual ~$1 -> long every premium coin; ordinary days and thin history: nothing
