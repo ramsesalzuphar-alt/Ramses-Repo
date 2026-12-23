@@ -7,7 +7,7 @@ Backtests where history exists: shorting very high funding won in 2 of 3 periods
 extremes had no edge over 5 years (left out). Open-interest surges and news have no free history, so they can only
 prove themselves here, live.
 """
-import json, re, statistics, time, traceback
+import json, math, re, statistics, time, traceback
 from datetime import datetime, timezone
 from copier import get
 import crypto_copier as cc
@@ -40,6 +40,11 @@ PREMIUM_DIP = "Own: Coinbase premium while the price fell 24h, any market, 24h"
 # The dip buys whose premium is still building (last 3h above the 12h average), not fading. Same backtest: up in all 6
 # periods on 4 coin groups, the last one (68 coins) checked once at the end (+0.80..+1.30% a trade); fading was 4-5/6
 PREMIUM_RISING = "Own: Coinbase premium still building while the price fell 24h, any market, 24h"
+# An ERRATIC Coinbase premium (jumping around, not high) while the price fell: arbitrage money is stretched, so forced
+# prices rebound. Backtest Sep 2021-Oct 2026 after fees and funding: up in all 6 periods on 4 coin groups, the last one (68
+# coins) checked once at the end (+1.84..+2.32% a trade); trades the dip book doesn't take were up in 5-6 of 6
+PREMIUM_ERRATIC = "Own: erratic Coinbase premium while the price fell 24h, any market, 24h"
+ERRATIC_Z = 3
 USDT_Z, USDT_BACK, USDT_MIN = 1.5, 60, 40  # day's close - $1 vs the prior 60 days (40+ of them)
 SIGNALS = {  # practice book -> hours each trade is held
     **{fund_name(side, t, h): h for t, h in FUNDING for side in ("short", "long")},
@@ -49,6 +54,7 @@ SIGNALS = {  # practice book -> hours each trade is held
     USDT: 72,
     PREMIUM_DIP: 24,
     PREMIUM_RISING: 24,
+    PREMIUM_ERRATIC: 24,
 }
 NAMES = {"BTC": r"bitcoin|btc", "ETH": r"ethereum|ether\b|eth\b", "SOL": r"solana|\bsol\b", "XRP": r"\bxrp\b|ripple",
          "DOGE": r"dogecoin|\bdoge\b", "ADA": r"cardano", "AVAX": r"avalanche|\bavax\b", "LINK": r"chainlink",
@@ -113,17 +119,22 @@ def premiums(cb, sp, usd, h):
     return p
 
 
-def premium_z(p, h):
-    """How unusual the Coinbase premium (p = premiums()) is at hour h: its 12h average in standard deviations from that
-    average's own previous 30 days; None without enough data."""
+def premium_z(p, h, of=statistics.fmean):
+    """How unusual the Coinbase premium (p = premiums()) is at hour h: its 12h average (or another measure `of` those 12h)
+    in standard deviations from that measure's own previous 30 days; None without enough data."""
     avg = {}
     for k in range(h - PREMIUM_BACK, h + 1):
         w = [p[j] for j in range(k - PREMIUM_AVG + 1, k + 1) if j in p]
         if k in p and len(w) >= 0.75 * PREMIUM_AVG:
-            avg[k] = statistics.fmean(w)
+            avg[k] = of(w)
     last = avg.pop(h, None)
     sd = statistics.pstdev(avg.values()) if last is not None and len(avg) >= 500 else 0
     return (last - statistics.fmean(avg.values())) / sd if sd else None
+
+
+def erratic(w):
+    """How much the premium jumps around: log of its standard deviation (floored: a flat premium has none)."""
+    return math.log(max(statistics.pstdev(w), 1e-7))
 
 
 def building(p, h):
@@ -146,7 +157,7 @@ def binance(coin, interval, limit):
 def from_premium(h):
     """Coinbase-premium buys after hour h closed (about 75 price reads): PREMIUM while BTC's last finished day closed
     above its 200-day average, PREMIUM_DIP in any market when the coin's price is down over the last 24h, PREMIUM_RISING
-    when the premium is also still building."""
+    when the premium is also still building, PREMIUM_ERRATIC on the same price fall when the premium is jumping around."""
     days = [float(k[4]) for k in binance("BTC", "1d", 201)[:-1]]  # the last row is today, unfinished
     up = len(days) >= 200 and days[-1] > statistics.fmean(days)
     usd, out = coinbase("USDT", h), []
@@ -155,9 +166,12 @@ def from_premium(h):
             sp = {k[0] // 3_600_000: float(k[4]) for k in binance(coin, "1h", 1000)}
             p = premiums(coinbase(coin, h), sp, usd, h)
             z = premium_z(p, h)
+            fell = h in sp and h - 24 in sp and sp[h] <= sp[h - 24]
+            if fell and (premium_z(p, h, erratic) or 0) >= ERRATIC_Z:
+                out.append((PREMIUM_ERRATIC, coin, "long"))
             if z is not None and z >= PREMIUM_Z:
                 out += [(PREMIUM, coin, "long")] * up
-                if h in sp and h - 24 in sp and sp[h] <= sp[h - 24]:
+                if fell:
                     out.append((PREMIUM_DIP, coin, "long"))
                     out += [(PREMIUM_RISING, coin, "long")] * building(p, h)
         except Exception:  # one coin's prices failing must not cost the others their signal

@@ -49,14 +49,19 @@ up = lambda last: lambda coin, iv, n: ([[0, 0, 0, 0, "100"]] * 199 + [[0, 0, 0, 
                                        else [[k * 3_600_000, 0, 0, 0, str(v)] for k, v in sp.items()])
 signals.traceback.print_exc = lambda: None
 signals.binance = up("110")     # flat price = not up over 24h, so the dip book buys too
-assert signals.from_premium(H0) == [(signals.PREMIUM, "SOL", "long"), (signals.PREMIUM_DIP, "SOL", "long"), (signals.PREMIUM_RISING, "SOL", "long")]
+assert signals.from_premium(H0) == [(signals.PREMIUM_ERRATIC, "SOL", "long"), (signals.PREMIUM, "SOL", "long"), (signals.PREMIUM_DIP, "SOL", "long"), (signals.PREMIUM_RISING, "SOL", "long")]
 signals.binance = up("90")     # yesterday closed below the average (today's unfinished 999 doesn't count)
-assert signals.from_premium(H0) == [(signals.PREMIUM_DIP, "SOL", "long"), (signals.PREMIUM_RISING, "SOL", "long")]
+assert signals.from_premium(H0) == [(signals.PREMIUM_ERRATIC, "SOL", "long"), (signals.PREMIUM_DIP, "SOL", "long"), (signals.PREMIUM_RISING, "SOL", "long")]
 cb.update({k: cb[k] + (-1 if k > H0 - 3 else 1) for k in (H0 - 8, H0 - 7, H0 - 6, H0 - 2, H0 - 1, H0)})  # same z, premium fading
-assert signals.from_premium(H0) == [(signals.PREMIUM_DIP, "SOL", "long")]
+assert signals.from_premium(H0) == [(signals.PREMIUM_ERRATIC, "SOL", "long"), (signals.PREMIUM_DIP, "SOL", "long")]
 sp[H0 - 24] = 99.0             # price up over the last 24h: premium still there, but no dip buy
 assert pz(cb, sp, usd, H0) > 2.5 and signals.from_premium(H0) == []
 sp[H0 - 24] = 100.0
+calm = {k: 100 + 0.01 * (k % 5) for k in sp}   # erratic = jumping around, not high: a steady high premium doesn't count
+ez = lambda c: signals.premium_z(signals.premiums(c, sp, usd, H0), H0, signals.erratic)
+assert ez({k: v + (k > H0 - 12) for k, v in calm.items()}) < 3 < ez({k: v + (k > H0 - 12) * (-1) ** k for k, v in calm.items()})
+cb = {k: v + (k > H0 - 12) * (-1) ** k for k, v in calm.items()}  # erratic with no premium on average: only the erratic book
+assert signals.from_premium(H0) == [(signals.PREMIUM_ERRATIC, "SOL", "long")]
 signals.coinbase, signals.binance, signals.traceback.print_exc = real
 # USDT premium: day 100 closes far above its usual ~$1 -> long every premium coin; ordinary days and thin history: nothing
 cl = {d: 1 + 0.0002 * (d % 3) for d in range(30, 100)}
