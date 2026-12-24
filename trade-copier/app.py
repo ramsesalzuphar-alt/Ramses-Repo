@@ -591,7 +591,7 @@ def practice(new=(), full=False):
         if new:
             shadow.open_new(new, {a for a, _, _ in crypto_copier.watchlist()})
         holdings = json.loads(crypto_copier.STATE_FILE.read_text()) if full and crypto_copier.STATE_FILE.exists() else None
-        mids = crypto_copier.hl({"type": "allMids"})
+        mids = {**signals.fund_prices(), **crypto_copier.hl({"type": "allMids"})}
         if full:  # once per check: the own-trade books open what their signals say (funding, open interest, news)
             shadow.open_signals(signals.entries(), mids)
         shadow.update(mids, holdings)

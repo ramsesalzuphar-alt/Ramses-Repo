@@ -72,6 +72,18 @@ signals.get = lambda url: __import__("json").dumps([[d * 86400, 0, 0, 0, v, 1] f
 assert signals.from_usdt(100) == [(signals.USDT, c, "long") for c in signals.PREMIUM_COINS]
 assert signals.from_usdt(99) == []
 signals.get = real
+# month-end bond funds: only in the last 15 minutes before the close, 4 sessions ahead of the month's last one
+days = [{"date": f"2026-12-{d}", "close": "13:00" if d == 24 else "16:00"} for d in (23, 24, 28, 29, 30, 31)] + [{"date": "2027-01-04", "close": "16:00"}]
+at = lambda d, h, m: signals.month_end_hold(days, datetime(2026, 12, d, h, m))
+assert at(24, 12, 50) == 7 * 24 + 3                                       # early close today, normal close on Dec 31
+assert [at(24, 12, 40), at(24, 13, 1), at(23, 15, 50), at(28, 15, 50)] == [None] * 4
+assert signals.month_end_hold(days[1:-1], datetime(2026, 12, 24, 12, 50)) is None   # next month's first session not listed
+real = signals.alpaca
+signals.alpaca = lambda *a: (200, days)
+assert signals.from_month_end(datetime(2026, 12, 24, 12, 50)) == [(signals.MONTH_END, s, "long", 171) for s in signals.BOND_FUNDS]
+signals.alpaca = lambda *a: 1 / 0
+assert signals.from_month_end(datetime(2026, 12, 20, 12, 50)) == [] == list(signals.fund_prices(datetime(2026, 12, 20)))   # no reads before the 21st
+signals.alpaca = real
 print("signal tests pass")
 
 # own-trade books: open once per coin/side at the current price, close only after their hold, graded like the rest
@@ -88,6 +100,11 @@ assert shadow.trades()[BOOK] == ([], 1)          # no trader to follow, no early
 shadow.update({"AAA": "9"}, now=t0 + timedelta(hours=24))
 c = shadow.trades()[BOOK][0]
 assert len(c) == 1 and c[0]["why"] == "24h hold" and abs(c[0]["ret"] - (0.10 - 2 * shadow.cc.FEE)) < 1e-9
+shadow.open_signals([(signals.MONTH_END, "TLT", "long", 171)], {"TLT": 85.0}, now=t0)   # a signal's own hours beat the book's 96
+shadow.update({"TLT": 86.0}, now=t0 + timedelta(hours=170))
+assert shadow.trades()[signals.MONTH_END] == ([], 1)
+shadow.update({"TLT": 86.0}, now=t0 + timedelta(hours=171))
+assert shadow.trades()[signals.MONTH_END][0][0]["why"] == "171h hold"
 board = {x["name"]: x for x in app.practice_board()["strategies"]}
 assert board[BOOK]["filter"] == "its own trades (no trader copied)" and board[signals.news_name(24)]["exit"] == "hold 24h"
 print("own-trade book tests pass")

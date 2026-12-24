@@ -7,9 +7,9 @@ Backtests where history exists: shorting very high funding won in 2 of 3 periods
 extremes had no edge over 5 years (left out). Open-interest surges and news have no free history, so they can only
 prove themselves here, live.
 """
-import json, math, re, statistics, time, traceback
-from datetime import datetime, timezone
-from copier import get
+import json, math, os, re, statistics, time, traceback
+from datetime import datetime, timedelta, timezone
+from copier import alpaca, get, http
 import crypto_copier as cc
 
 OI_MOVE, OI_LAG = 0.02, 3600  # open interest compared hour on hour; the price must have moved 2%+ too
@@ -46,6 +46,11 @@ PREMIUM_RISING = "Own: Coinbase premium still building while the price fell 24h,
 PREMIUM_ERRATIC = "Own: erratic Coinbase premium while the price fell 24h, any market, 24h"
 ERRATIC_Z = 3
 USDT_Z, USDT_BACK, USDT_MIN = 1.5, 60, 40  # day's close - $1 vs the prior 60 days (40+ of them)
+# Bond funds over the last 4 sessions of each month: index funds must buy the new, longer bonds their index takes in at
+# month end. Backtest 2002-Dec 2026 after 0.06% costs: up in all 6 periods on US Treasury, US credit and foreign bond funds
+# (+0.22/+0.15/+0.10% a trade); no random timing did as well. Too small a gain per trade to pass the +0.5% graduation test
+MONTH_END = "Own: bond funds over the month's last 4 sessions"
+BOND_FUNDS = ("TLT", "IEF", "LQD", "AGG")
 SIGNALS = {  # practice book -> hours each trade is held
     **{fund_name(side, t, h): h for t, h in FUNDING for side in ("short", "long")},
     **{oi_name(way, j, h): h for j, h in OI for way in ("with the move", "against the move")},
@@ -55,6 +60,7 @@ SIGNALS = {  # practice book -> hours each trade is held
     PREMIUM_DIP: 24,
     PREMIUM_RISING: 24,
     PREMIUM_ERRATIC: 24,
+    MONTH_END: 96,  # without weekends and holidays: each trade carries its real hours
 }
 NAMES = {"BTC": r"bitcoin|btc", "ETH": r"ethereum|ether\b|eth\b", "SOL": r"solana|\bsol\b", "XRP": r"\bxrp\b|ripple",
          "DOGE": r"dogecoin|\bdoge\b", "ADA": r"cardano", "AVAX": r"avalanche|\bavax\b", "LINK": r"chainlink",
@@ -194,8 +200,43 @@ def from_usdt(day):
     return [(USDT, coin, "long") for coin in PREMIUM_COINS] if z is not None and z >= USDT_Z else []
 
 
+def month_end_hold(days, now):
+    """Hours from today's close to the month's last close, if now is the 15 minutes before the close 4 sessions ahead of
+    it; else None. days = Alpaca's market calendar. shortcut: `now` is this PC's clock, which must be on New York time."""
+    closes = [datetime.fromisoformat(f"{d['date']}T{d['close']}") for d in days]
+    i = next((i for i, c in enumerate(closes) if timedelta(0) <= c - now <= timedelta(minutes=15)), None)
+    if i is None or i + 5 >= len(closes) or not closes[i + 4].month == now.month != closes[i + 5].month:
+        return None
+    return int((closes[i + 4] - closes[i]).total_seconds() // 3600)
+
+
+def from_month_end(now):
+    if now.day <= 20:  # never that early in the month
+        return []
+    st, days = alpaca("GET", f"/v2/calendar?start={now.date()}&end={now.date() + timedelta(days=20)}")
+    if st != 200:
+        raise RuntimeError(f"Alpaca calendar error {st}: {days}")
+    hold = month_end_hold(days, now)
+    return [(MONTH_END, s, "long", hold) for s in BOND_FUNDS] if hold else []
+
+
+def fund_prices(now=None):
+    """{bond fund: latest price} for the MONTH_END book, only in the part of the month it trades. Never raises."""
+    if (now or datetime.now()).day <= 20:
+        return {}
+    try:
+        st, d = http("GET", f"https://data.alpaca.markets/v2/stocks/trades/latest?symbols={','.join(BOND_FUNDS)}&feed=iex",
+                     {"APCA-API-KEY-ID": os.environ["ALPACA_KEY"], "APCA-API-SECRET-KEY": os.environ["ALPACA_SECRET"]})
+        if st != 200:
+            raise RuntimeError(f"Alpaca data error {st}: {d}")
+        return {s: t["p"] for s, t in d["trades"].items()}
+    except Exception:
+        traceback.print_exc()
+        return {}
+
+
 def entries(now=None):
-    """[(book, coin, side)] every signal would trade right now."""
+    """[(book, coin, side)] every signal would trade right now, plus the hours to hold where that varies."""
     now = now or time.time()
     out = []
     try:
@@ -218,6 +259,10 @@ def entries(now=None):
             _state["usdt_day"] = day
         except Exception:
             traceback.print_exc()
+    try:
+        out += from_month_end(datetime.fromtimestamp(now))
+    except Exception:
+        traceback.print_exc()
     if now - _state["news_at"] >= NEWS_EVERY:
         _state["news_at"] = now
         new = []

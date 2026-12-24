@@ -96,15 +96,15 @@ def open_new(items, scouted, now=None):
 
 
 def open_signals(entries, mids, now=None):
-    """Own-trade books open what their signal says ([(book, coin, side)]), at the current price, one per coin and side,
+    """Own-trade books open what their signal says ([(book, coin, side)], or with its own hours to hold), at the current price, one per coin and side,
     held their book's fixed hours (no exit rule, no trader to follow)."""
     now = now or datetime.now()
     book = load()
-    for name, coin, side in entries:
+    for name, coin, side, *hold in entries:
         key = f"own:{coin}:{side}"
         if name in SIGNALS and coin in mids and key not in book[name]["open"]:
             book[name]["open"][key] = {"addr": "own", "coin": coin, "side": side, "entry": float(mids[coin]),
-                                       "opened": now.isoformat(timespec="seconds"), "score": None, "exit": None, "hold": SIGNALS[name]}
+                                       "opened": now.isoformat(timespec="seconds"), "score": None, "exit": None, "hold": hold[0] if hold else SIGNALS[name]}
     save(book)
 
 
