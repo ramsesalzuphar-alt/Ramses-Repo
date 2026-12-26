@@ -51,6 +51,11 @@ USDT_Z, USDT_BACK, USDT_MIN = 1.5, 60, 40  # day's close - $1 vs the prior 60 da
 # (+0.22/+0.15/+0.10% a trade); no random timing did as well. Too small a gain per trade to pass the +0.5% graduation test
 MONTH_END = "Own: bond funds over the month's last 4 sessions"
 BOND_FUNDS = ("TLT", "IEF", "LQD", "AGG")
+# Junk-bond, loan, preferred and convertible funds that FELL just before month end: big funds sell to raise cash for
+# month-end payments, and prices recover after. Backtest Jul 2007-Nov 2026 on exactly these funds (every one tested that
+# trades $20M+ a day) after 0.09% costs: up in all 6 periods, +0.46% a trade, 2008 far the best. Partly just stocks bouncing
+DASH = "Own: income funds that fell before month end, 7 sessions"
+INCOME_FUNDS = ("HYG", "JNK", "SJNK", "ANGL", "USHY", "EMB", "BKLN", "SRLN", "PFF", "PGX", "FPE", "CWB", "ICVT")
 SIGNALS = {  # practice book -> hours each trade is held
     **{fund_name(side, t, h): h for t, h in FUNDING for side in ("short", "long")},
     **{oi_name(way, j, h): h for j, h in OI for way in ("with the move", "against the move")},
@@ -61,6 +66,7 @@ SIGNALS = {  # practice book -> hours each trade is held
     PREMIUM_RISING: 24,
     PREMIUM_ERRATIC: 24,
     MONTH_END: 96,  # without weekends and holidays: each trade carries its real hours
+    DASH: 168,  # same
 }
 NAMES = {"BTC": r"bitcoin|btc", "ETH": r"ethereum|ether\b|eth\b", "SOL": r"solana|\bsol\b", "XRP": r"\bxrp\b|ripple",
          "DOGE": r"dogecoin|\bdoge\b", "ADA": r"cardano", "AVAX": r"avalanche|\bavax\b", "LINK": r"chainlink",
@@ -200,14 +206,15 @@ def from_usdt(day):
     return [(USDT, coin, "long") for coin in PREMIUM_COINS] if z is not None and z >= USDT_Z else []
 
 
-def month_end_hold(days, now):
-    """Hours from today's close to the month's last close, if now is the 15 minutes before the close 4 sessions ahead of
-    it; else None. days = Alpaca's market calendar. shortcut: `now` is this PC's clock, which must be on New York time."""
+def month_end_hold(days, now, after=0):
+    """Hours from today's close to the month's last close (or the close `after` sessions later), if now is the 15 minutes
+    before the close 4 sessions ahead of month end; else None. days = Alpaca's market calendar. shortcut: `now` is this
+    PC's clock, which must be on New York time."""
     closes = [datetime.fromisoformat(f"{d['date']}T{d['close']}") for d in days]
     i = next((i for i, c in enumerate(closes) if timedelta(0) <= c - now <= timedelta(minutes=15)), None)
-    if i is None or i + 5 >= len(closes) or not closes[i + 4].month == now.month != closes[i + 5].month:
+    if i is None or i + 4 + max(after, 1) >= len(closes) or not closes[i + 4].month == now.month != closes[i + 5].month:
         return None
-    return int((closes[i + 4] - closes[i]).total_seconds() // 3600)
+    return int((closes[i + 4 + after] - closes[i]).total_seconds() // 3600)
 
 
 def from_month_end(now):
@@ -217,19 +224,48 @@ def from_month_end(now):
     if st != 200:
         raise RuntimeError(f"Alpaca calendar error {st}: {days}")
     hold = month_end_hold(days, now)
-    return [(MONTH_END, s, "long", hold) for s in BOND_FUNDS] if hold else []
+    if not hold:
+        return []
+    out = [(MONTH_END, s, "long", hold) for s in BOND_FUNDS]
+    try:
+        out += [(DASH, s, "long", month_end_hold(days, now, 3)) for s in fell(now)]
+    except Exception:  # the bond trades don't need these prices
+        traceback.print_exc()
+    return out
+
+
+def alpaca_data(path):
+    st, d = http("GET", "https://data.alpaca.markets" + path,
+                 {"APCA-API-KEY-ID": os.environ["ALPACA_KEY"], "APCA-API-SECRET-KEY": os.environ["ALPACA_SECRET"]})
+    if st != 200:
+        raise RuntimeError(f"Alpaca data error {st}: {d}")
+    return d
+
+
+def fell(now):
+    """The income funds now below their close 4 sessions ago, dividends counted."""
+    bars = alpaca_data(f"/v2/stocks/bars?symbols={','.join(INCOME_FUNDS)}&timeframe=1Day&start={now.date() - timedelta(days=14)}"
+                       "&adjustment=all&feed=iex&limit=1000")["bars"]
+    return [s for s in INCOME_FUNDS if len(b := bars.get(s) or []) >= 5 and b[-1]["t"][:10] == str(now.date()) and b[-1]["c"] < b[-5]["c"]]
 
 
 def fund_prices(now=None):
-    """{bond fund: latest price} for the MONTH_END book, only in the part of the month it trades. Never raises."""
-    if (now or datetime.now()).day <= 20:
+    """{fund: latest price} for the MONTH_END and DASH books, only in the part of the month they trade. Early in a month the
+    dividends gone ex since the 1st are added back (most of these funds pay then, in the middle of a DASH trade). Never raises.
+    shortcut: one gone ex between a trade's start and month end is missed, which only makes the record slightly worse."""
+    now = now or datetime.now()
+    if 8 <= now.day <= 20:
         return {}
     try:
-        st, d = http("GET", f"https://data.alpaca.markets/v2/stocks/trades/latest?symbols={','.join(BOND_FUNDS)}&feed=iex",
-                     {"APCA-API-KEY-ID": os.environ["ALPACA_KEY"], "APCA-API-SECRET-KEY": os.environ["ALPACA_SECRET"]})
-        if st != 200:
-            raise RuntimeError(f"Alpaca data error {st}: {d}")
-        return {s: t["p"] for s, t in d["trades"].items()}
+        funds = ",".join(BOND_FUNDS + INCOME_FUNDS)
+        px = {s: t["p"] for s, t in alpaca_data(f"/v2/stocks/trades/latest?symbols={funds}&feed=iex")["trades"].items()}
+        if now.day < 8:
+            first = now.date().replace(day=1)  # Alpaca filters on the later processing date, so ask far ahead
+            for d in alpaca_data(f"/v1/corporate-actions?symbols={funds}&types=cash_dividend&start={first}&end={first + timedelta(days=60)}"
+                                 "&limit=1000")["corporate_actions"].get("cash_dividends", []):
+                if d["symbol"] in px and str(first) <= d["ex_date"] <= str(now.date()):
+                    px[d["symbol"]] += d["rate"]
+        return px
     except Exception:
         traceback.print_exc()
         return {}

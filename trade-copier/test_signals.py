@@ -79,8 +79,24 @@ assert at(24, 12, 50) == 7 * 24 + 3                                       # earl
 assert [at(24, 12, 40), at(24, 13, 1), at(23, 15, 50), at(28, 15, 50)] == [None] * 4
 assert signals.month_end_hold(days[1:-1], datetime(2026, 12, 24, 12, 50)) is None   # next month's first session not listed
 real = signals.alpaca
+assert signals.month_end_hold(days, datetime(2026, 12, 24, 12, 50), 1) == 11 * 24 + 3    # on into the next month
+assert signals.month_end_hold(days, datetime(2026, 12, 24, 12, 50), 3) is None            # that far isn't listed
+days += [{"date": "2027-01-05", "close": "16:00"}, {"date": "2027-01-06", "close": "16:00"}]
 signals.alpaca = lambda *a: (200, days)
+real_data = signals.alpaca_data
+signals.alpaca_data = lambda path: 1 / 0   # no fund prices: the bond trades still go
 assert signals.from_month_end(datetime(2026, 12, 24, 12, 50)) == [(signals.MONTH_END, s, "long", 171) for s in signals.BOND_FUNDS]
+bar = lambda d, c: {"t": f"2026-12-{d}T05:00:00Z", "c": c}
+signals.alpaca_data = lambda path: {"bars": {"HYG": [bar(17, 1), bar(18, 9), bar(21, 1), bar(22, 1), bar(23, 1), bar(24, 8)],   # fell since the 18th
+                                             "PFF": [bar(18, 8), bar(21, 9), bar(22, 9), bar(23, 9), bar(24, 8)],               # flat
+                                             "JNK": [bar(17, 9), bar(18, 9), bar(21, 9), bar(22, 9), bar(23, 8)]}}              # no price today
+assert signals.from_month_end(datetime(2026, 12, 24, 12, 50))[4:] == [(signals.DASH, "HYG", "long", 13 * 24 + 3)]
+# a dividend gone ex this month counts in the exit price; one still ahead, or from last month, doesn't
+divs = [{"symbol": "HYG", "ex_date": d, "rate": 0.4} for d in ("2027-01-29", "2027-02-01", "2027-02-04")]
+signals.alpaca_data = lambda path: {"trades": {"HYG": {"p": 75.0}}} if "trades" in path else {"corporate_actions": {"cash_dividends": divs}}
+assert signals.fund_prices(datetime(2027, 2, 3)) == {"HYG": 75.4} and signals.fund_prices(datetime(2027, 2, 24)) == {"HYG": 75.0}
+assert signals.fund_prices(datetime(2027, 2, 8)) == {}
+signals.alpaca_data = real_data
 signals.alpaca = lambda *a: 1 / 0
 assert signals.from_month_end(datetime(2026, 12, 20, 12, 50)) == [] == list(signals.fund_prices(datetime(2026, 12, 20)))   # no reads before the 21st
 signals.alpaca = real
